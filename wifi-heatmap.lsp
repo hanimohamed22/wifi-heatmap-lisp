@@ -169,37 +169,88 @@
 )
 
 ;; ============================================================================
-;; Boundary Detection
+;; Boundary Detection - FIXED
 ;; ============================================================================
 
-(defun WHM:GET-BOUNDARY (/ ent obj verts)
+(defun WHM:GET-BOUNDARY (/ ent obj obj-type verts)
   (setq ent (car (nentsel "\nاختر الكائن / Select object: ")))
-  (if (null ent) (exit))
+  
+  (if (null ent)
+    (progn
+      (princ "\n✗ لم يتم اختيار كائن")
+      (exit)
+    )
+  )
   
   (setq obj (vlax-ename->vla-object ent))
+  
+  (if (null obj)
+    (progn
+      (princ "\n✗ خطأ: الكائن غير صحيح")
+      (exit)
+    )
+  )
+  
   (setq obj-type (vlax-get obj 'ObjectName))
+  
+  (princ (strcat "\n✓ تم اختيار: " obj-type))
   
   (cond
     ;; LINE
     ((= obj-type "AcDbLine")
-     (list
-       (vlax-get (vlax-get obj 'StartPoint) 'Coordinates)
-       (vlax-get (vlax-get obj 'EndPoint) 'Coordinates)
+     (progn
+       (princ "\n✓ تم تحديد Line")
+       (list
+         (vlax-get (vlax-get obj 'StartPoint) 'Coordinates)
+         (vlax-get (vlax-get obj 'EndPoint) 'Coordinates)
+       )
      )
     )
     ;; LWPOLYLINE (Closed)
     ((= obj-type "AcDbLWPolyline")
-     (vlax-get obj 'Coordinates)
+     (progn
+       (princ "\n✓ تم تحديد Polyline")
+       (setq verts (list))
+       (setq i 0)
+       (while (< i (vlax-get obj 'NumberOfVertices))
+         (setq pt (vlax-invoke obj 'GetBulge i))
+         (setq verts (append verts (list (vlax-get (vlax-invoke obj 'GetPoint i) 'Coordinates))))
+         (setq i (1+ i))
+       )
+       verts
+     )
     )
-    ;; POLYLINE (Closed)
+    ;; 3D POLYLINE
+    ((= obj-type "AcDb3dPolyline")
+     (progn
+       (princ "\n✓ تم تحديد 3D Polyline")
+       (WHM:EXTRACT-3DPOLYLINE-VERTS ent)
+     )
+    )
+    ;; LWPOLYLINE 2D
     ((= obj-type "AcDb2dPolyline")
-     (WHM:EXTRACT-POLYLINE-VERTS ent)
+     (progn
+       (princ "\n✓ تم تحديد 2D Polyline")
+       (WHM:EXTRACT-POLYLINE-VERTS ent)
+     )
     )
-    (t nil)
+    ;; RECTANGLE / CIRCLE
+    ((= obj-type "AcDbCircle")
+     (progn
+       (princ "\n✓ تم تحديد Circle")
+       (WHM:CIRCLE-TO-BOUNDARY obj)
+     )
+    )
+    (t
+     (progn
+       (princ "\n✗ نوع الكائن غير مدعوم")
+       (exit)
+     )
+    )
   )
 )
 
-(defun WHM:EXTRACT-POLYLINE-VERTS (pline-ent / obj count i verts pt)
+(defun WHM:EXTRACT-POLYLINE-VERTS (pline-ent / obj count i verts)
   (setq obj (vlax-ename->vla-object pline-ent))
   (setq count (vlax-get obj 'NumberOfVertices))
   (setq verts (list))
@@ -207,30 +258,61 @@
   (setq i 0)
   (while (< i count)
     (setq pt (vlax-invoke obj 'GetPoint i))
-    (setq verts (append verts (list (vlax-get pt 'Coordinates))))
+    (if pt
+      (setq verts (append verts (list (vlax-get pt 'Coordinates))))
+    )
     (setq i (1+ i))
   )
   verts
+)
+
+(defun WHM:EXTRACT-3DPOLYLINE-VERTS (pline-ent / obj count i verts)
+  (setq obj (vlax-ename->vla-object pline-ent))
+  (setq count (vlax-get obj 'NumberOfVertices))
+  (setq verts (list))
+  
+  (setq i 0)
+  (while (< i count)
+    (setq pt (vlax-invoke obj 'GetPoint i))
+    (if pt
+      (setq verts (append verts (list (vlax-get pt 'Coordinates))))
+    )
+    (setq i (1+ i))
+  )
+  verts
+)
+
+(defun WHM:CIRCLE-TO-BOUNDARY (circle-obj / center radius)
+  (setq center (vlax-get circle-obj 'Center))
+  (setq radius (vlax-get circle-obj 'Radius))
+  
+  (list
+    (list (- (car (vlax-get center 'Coordinates)) radius) (cadr (vlax-get center 'Coordinates)) 0)
+    (list (+ (car (vlax-get center 'Coordinates)) radius) (cadr (vlax-get center 'Coordinates)) 0)
+  )
 )
 
 ;; ============================================================================
 ;; Get Access Point Locations
 ;; ============================================================================
 
-(defun WHM:GET-ACCESS-POINTS (count boundary / ap-list i)
+(defun WHM:GET-ACCESS-POINTS (count boundary / ap-list i pt)
   (setq ap-list (list))
   (setq i 1)
   
   (while (<= i count)
     (princ (strcat "\n► حدد موقع جهاز الواي فاي رقم " (itoa i)))
-    (princ (strcat "\n  Select WiFi AP location #" (itoa i) ": "))
+    (princ (strcat "\n  Select WiFi AP location #" (itoa i) " في الرسمة: "))
     
     (setq pt (getpoint))
     (if (not (null pt))
-      (setq ap-list (append ap-list (list pt)))
       (progn
-        (princ "\n✗ لم يتم تحديد نقطة - No point selected")
-        (setq i (- i 1))  ;; Retry
+        (setq ap-list (append ap-list (list pt)))
+        (princ "\n✓ تم تحديد الموقع")
+      )
+      (progn
+        (princ "\n✗ لم يتم تحديد نقطة - تحديد مرة أخرى")
+        (setq i (- i 1))
       )
     )
     (setq i (1+ i))
@@ -293,7 +375,7 @@
   grid-points
 )
 
-(defun WHM:GET-BOUNDARY-BOUNDS (boundary / min-x max-x min-y max-y i pt)
+(defun WHM:GET-BOUNDARY-BOUNDS (boundary / min-x max-x min-y max-y pt)
   (setq min-x 999999 max-x -999999 min-y 999999 max-y -999999)
   
   (foreach pt boundary
@@ -311,19 +393,24 @@
   (setq x (car pt) y (cadr pt) count (length polygon) inside nil)
   (setq i 0)
   
-  (while (< i count)
-    (setq x1 (car (nth i polygon)))
-    (setq y1 (cadr (nth i polygon)))
-    (setq x2 (car (nth (rem (1+ i) count) polygon)))
-    (setq y2 (cadr (nth (rem (1+ i) count) polygon)))
-    
-    (if (and
-      (or (and (< y1 y) (>= y2 y)) (and (< y2 y) (>= y1 y)))
-      (< x (+ x1 (/ (* (- x2 x1) (- y y1)) (- y2 y1))))
+  (if (< count 2)
+    (setq inside t)
+    (progn
+      (while (< i count)
+        (setq x1 (car (nth i polygon)))
+        (setq y1 (cadr (nth i polygon)))
+        (setq x2 (car (nth (rem (1+ i) count) polygon)))
+        (setq y2 (cadr (nth (rem (1+ i) count) polygon)))
+        
+        (if (and
+          (or (and (< y1 y) (>= y2 y)) (and (< y2 y) (>= y1 y)))
+          (< x (+ x1 (/ (* (- x2 x1) (- y y1)) (- y2 y1))))
+        )
+          (setq inside (not inside))
+        )
+        (setq i (1+ i))
+      )
     )
-      (setq inside (not inside))
-    )
-    (setq i (1+ i))
   )
   inside
 )
@@ -463,7 +550,7 @@
 ;; ============================================================================
 
 (princ "\n╔════════════════════════════════════════════════╗")
-(princ "\n║  WiFi Heat Map Generator v2.0 - تم التحميل      ║")
+(princ "\n║  WiFi Heat Map Generator v2.1 - تم التحميل      ║")
 (princ "\n║  اكتب: WHM للبدء                             ║")
 (princ "\n║  Type: WHM to start                          ║")
 (princ "\n║  ملاحظة: تأكد من وجود ملف wifi-heatmap.dcl     ║")
